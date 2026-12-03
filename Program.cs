@@ -45,6 +45,7 @@ sealed class Player
     public string FighterId = "pruzek";
     public float MaxHp = 8000f;
     public float Hp = 8000f;
+    public int Kills;
     public DateTime LastHeal = DateTime.UtcNow;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
@@ -168,8 +169,10 @@ static class Lobby
 
 static class GameServer
 {
-    private const float MaxHitDamage = 10000f;   // Подняли лимит урона (для берсерка и серии)
-private const float HealPerSecCap = 10000f;  // Подняли лимит лечения (для хила Брукса)
+    private const float MatchSeconds = 600f;
+    private const float RespawnSeconds = 3f;
+    private const float MaxHitDamage = 10000f;
+    private const float HealPerSecCap = 10000f;  // Подняли лимит лечения (для хила Брукса)
 
     public static async Task HandleAsync(WebSocket ws)
     {
@@ -256,7 +259,8 @@ private const float HealPerSecCap = 10000f;  // Подняли лимит леч
         if (start)
         {
             await room.A.SendAsync($"START:{room.B.FighterId}");
-            await room.B.SendAsync($"START:{room.A.FighterId}");
+                        await room.B.SendAsync($"START:{room.A.FighterId}");
+            _ = MatchTimerAsync(room);
         }
     }
 
@@ -274,8 +278,7 @@ private const float HealPerSecCap = 10000f;  // Подняли лимит леч
         await other.SendAsync("S:" + payload);
     }
 
-    // Стрелок сообщает о попадании; ТОЛЬКО сервер уменьшает HP соперника
-    private static async Task OnHitAsync(Player shooter, string arg)
+       private static async Task OnHitAsync(Player shooter, string arg)
     {
         var room = shooter.Room;
         if (room == null) return;
@@ -284,25 +287,21 @@ private const float HealPerSecCap = 10000f;  // Подняли лимит леч
         if (dmg <= 0f) return;
 
         Player victim;
-        bool died = false;
+        bool killed = false;
         lock (room.Gate)
         {
             if (!room.Started || room.Over) return;
             victim = room.Other(shooter);
             if (victim.Hp <= 0f) return;
             victim.Hp = Math.Max(0f, victim.Hp - dmg);
-            if (victim.Hp <= 0f)
-            {
-                room.Over = true;
-                died = true;
-            }
+            if (victim.Hp <= 0f) { shooter.Kills++; killed = true; }
         }
 
         await SendHpAsync(room);
-        if (died)
+        if (killed)
         {
-            await victim.SendAsync("DEAD");
-            await shooter.SendAsync("WIN");
+            await SendKillsAsync(room);
+            _ = RespawnAsync(room, victim);
         }
     }
 
@@ -328,7 +327,47 @@ private const float HealPerSecCap = 10000f;  // Подняли лимит леч
         }
         if (changed) await SendHpAsync(room);
     }
+    private static async Task RespawnAsync(Room room, Player victim)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(RespawnSeconds));
+        lock (room.Gate)
+        {
+            if (room.Over) return;
+            victim.Hp = victim.MaxHp;
+        }
+        await SendHpAsync(room);
+    }
 
+    private static async Task MatchTimerAsync(Room room)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(MatchSeconds));
+        Player? winner = null;
+        lock (room.Gate)
+        {
+            if (room.Over) return;
+            room.Over = true;
+            if (room.A.Kills > room.B.Kills) winner = room.A;
+            else if (room.B.Kills > room.A.Kills) winner = room.B;
+        }
+        if (winner == null)
+        {
+            await room.A.SendAsync("DRAW");
+            await room.B.SendAsync("DRAW");
+        }
+        else
+        {
+            await winner.SendAsync("WIN");
+            await room.Other(winner).SendAsync("DEAD");
+        }
+    }
+
+    private static async Task SendKillsAsync(Room room)
+    {
+        int a, b;
+        lock (room.Gate) { a = room.A.Kills; b = room.B.Kills; }
+        await room.A.SendAsync($"KILLS:{a}:{b}");
+        await room.B.SendAsync($"KILLS:{b}:{a}");
+    }
     private static async Task SendHpAsync(Room room)
     {
         int a, b;
