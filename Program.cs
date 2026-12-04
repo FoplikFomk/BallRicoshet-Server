@@ -46,6 +46,8 @@ sealed class Player
     public float MaxHp = 8000f;
     public float Hp = 8000f;
     public int Kills;
+    public DateTime DmgWindow = DateTime.UtcNow;
+    public float DmgSum;
     public DateTime LastHeal = DateTime.UtcNow;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
@@ -170,6 +172,7 @@ static class Lobby
 static class GameServer
 {
     private const float MatchSeconds = 600f;
+    private const float MaxDamagePerSecond = 20000f;   // защита от накрутки урона
     private const float RespawnSeconds = 3f;
     private const float MaxHitDamage = 10000f;
     private const float HealPerSecCap = 10000f;  // Подняли лимит лечения (для хила Брукса)
@@ -225,6 +228,8 @@ static class GameServer
             case "READY": await OnReadyAsync(p, arg); break;
             case "S": await OnStateAsync(p, arg); break;
             case "HIT": await OnHitAsync(p, arg); break;
+            case "HURT": await OnHurtAsync(p, arg); break;
+            case "PING": await p.SendAsync("PONG:" + arg); break;
             case "HEAL": await OnHealAsync(p, arg); break;
             case "LEAVE": p.Socket.Abort(); break;
         }
@@ -278,21 +283,38 @@ static class GameServer
         await other.SendAsync("S:" + payload);
     }
 
-       private static async Task OnHitAsync(Player shooter, string arg)
+         // Атакующий сообщает о мгновенном ударе
+    private static async Task OnHitAsync(Player shooter, string arg)
     {
         var room = shooter.Room;
         if (room == null) return;
+        await DamageAsync(room, room.Other(shooter), shooter, arg);
+    }
+
+    // Пострадавший сообщает, что пуля или поджог попали в него
+    private static async Task OnHurtAsync(Player victim, string arg)
+    {
+        var room = victim.Room;
+        if (room == null) return;
+        await DamageAsync(room, victim, room.Other(victim), arg);
+    }
+
+    private static async Task DamageAsync(Room room, Player victim, Player shooter, string arg)
+    {
         if (!float.TryParse(arg, NumberStyles.Float, CultureInfo.InvariantCulture, out var dmg)) return;
         dmg = Math.Clamp(dmg, 0f, MaxHitDamage);
         if (dmg <= 0f) return;
 
-        Player victim;
         bool killed = false;
         lock (room.Gate)
         {
-            if (!room.Started || room.Over) return;
-            victim = room.Other(shooter);
-            if (victim.Hp <= 0f) return;
+            if (!room.Started || room.Over || victim.Hp <= 0f) return;
+
+            var now = DateTime.UtcNow;
+            if ((now - victim.DmgWindow).TotalSeconds >= 1.0) { victim.DmgWindow = now; victim.DmgSum = 0f; }
+            if (victim.DmgSum + dmg > MaxDamagePerSecond) return;
+            victim.DmgSum += dmg;
+
             victim.Hp = Math.Max(0f, victim.Hp - dmg);
             if (victim.Hp <= 0f) { shooter.Kills++; killed = true; }
         }
