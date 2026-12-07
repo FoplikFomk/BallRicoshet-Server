@@ -21,6 +21,13 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapGet("/", () => "BallRicoshet server is running");
 app.MapGet("/health", () => Results.Ok(new { ok = true, waiting = Lobby.WaitingCount }));
 
+app.MapGet("/version", () => Results.Ok(new
+{
+    version = Environment.GetEnvironmentVariable("GAME_VERSION") ?? "0.0.3.1",
+    tg = Environment.GetEnvironmentVariable("TG_URL") ?? "https://t.me/foplikfomk",
+    itch = Environment.GetEnvironmentVariable("ITCH_URL") ?? "https://foplikfomk.itch.io/ballricoshet",
+}));
+
 app.Map("/ws", async (HttpContext ctx) =>
 {
     if (!ctx.WebSockets.IsWebSocketRequest)
@@ -43,6 +50,7 @@ sealed class Player
     public volatile Room? Room;
     public bool Ready;
     public string FighterId = "pruzek";
+    public string Nick = "Игрок";
     public float MaxHp = 8000f;
     public float Hp = 8000f;
     public int Kills;
@@ -240,17 +248,21 @@ static class GameServer
         var room = p.Room;
         if (room == null) return;
 
-        var parts = arg.Split(':');
-        string fid = parts.Length > 0 && Regex.IsMatch(parts[0], "^[a-z0-9_]{1,24}$") ? parts[0] : "pruzek";
-        float maxHp = 8000f;
-        if (parts.Length > 1 && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var m))
-            maxHp = Math.Clamp(m, 1000f, 30000f);
+       var parts = arg.Split(':', 3);
+string fid = parts.Length > 0 && Regex.IsMatch(parts[0], "^[a-z0-9_]{1,24}$") ? parts[0] : "pruzek";
+float maxHp = 8000f;
+if (parts.Length > 1 && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var m))
+    maxHp = Math.Clamp(m, 1000f, 30000f);
+string nick = parts.Length > 2 ? new string(parts[2].Where(c => !char.IsControl(c) && c != ':').ToArray()).Trim() : "";
+if (nick.Length == 0) nick = "Игрок";
+if (nick.Length > 16) nick = nick[..16];
 
         bool start = false;
         lock (room.Gate)
         {
             if (room.Over || room.Started) return;
             p.FighterId = fid;
+            p.Nick = nick;
             p.MaxHp = maxHp;
             p.Hp = maxHp;
             p.Ready = true;
@@ -263,8 +275,8 @@ static class GameServer
 
         if (start)
         {
-            await room.A.SendAsync($"START:{room.B.FighterId}");
-                        await room.B.SendAsync($"START:{room.A.FighterId}");
+           await room.A.SendAsync($"START:{room.B.FighterId}:{room.B.Nick}");
+await room.B.SendAsync($"START:{room.A.FighterId}:{room.A.Nick}");
             _ = MatchTimerAsync(room);
         }
     }
