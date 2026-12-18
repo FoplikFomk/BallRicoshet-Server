@@ -51,6 +51,9 @@ sealed class Player
     public bool Ready;
     public string FighterId = "pruzek";
     public string Nick = "Игрок";
+    public string PassiveId = "passive1";
+    public string AbilityId = "ability1";
+    public string GadgetId = "gadget1";
     public float MaxHp = 8000f;
     public float Hp = 8000f;
     public int Kills;
@@ -184,6 +187,8 @@ static class GameServer
     private const float RespawnSeconds = 3f;
     private const float MaxHitDamage = 10000f;
     private const float HealPerSecCap = 10000f;  // Подняли лимит лечения (для хила Брукса)
+    private static string SafeId(string[] parts, int idx, string def)
+    => parts.Length > idx && Regex.IsMatch(parts[idx], "^[a-z0-9_]{1,24}$") ? parts[idx] : def;
 
     public static async Task HandleAsync(WebSocket ws)
     {
@@ -248,14 +253,17 @@ static class GameServer
         var room = p.Room;
         if (room == null) return;
 
-       var parts = arg.Split(':', 3);
-string fid = parts.Length > 0 && Regex.IsMatch(parts[0], "^[a-z0-9_]{1,24}$") ? parts[0] : "pruzek";
+       var parts = arg.Split(':', 6);
+string fid = SafeId(parts, 0, "pruzek");
 float maxHp = 8000f;
 if (parts.Length > 1 && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var m))
     maxHp = Math.Clamp(m, 1000f, 30000f);
 string nick = parts.Length > 2 ? new string(parts[2].Where(c => !char.IsControl(c) && c != ':').ToArray()).Trim() : "";
 if (nick.Length == 0) nick = "Игрок";
 if (nick.Length > 16) nick = nick[..16];
+string passive = SafeId(parts, 3, "passive1");
+string ability = SafeId(parts, 4, "ability1");
+string gadget = SafeId(parts, 5, "gadget1");
 
         bool start = false;
         lock (room.Gate)
@@ -263,6 +271,9 @@ if (nick.Length > 16) nick = nick[..16];
             if (room.Over || room.Started) return;
             p.FighterId = fid;
             p.Nick = nick;
+            p.PassiveId = passive;
+            p.AbilityId = ability;
+            p.GadgetId = gadget;
             p.MaxHp = maxHp;
             p.Hp = maxHp;
             p.Ready = true;
@@ -275,8 +286,8 @@ if (nick.Length > 16) nick = nick[..16];
 
         if (start)
         {
-           await room.A.SendAsync($"START:{room.B.FighterId}:{room.B.Nick}");
-await room.B.SendAsync($"START:{room.A.FighterId}:{room.A.Nick}");
+          await room.A.SendAsync($"START:{room.B.FighterId}:{room.B.Nick}:{room.B.PassiveId}:{room.B.AbilityId}:{room.B.GadgetId}");
+await room.B.SendAsync($"START:{room.A.FighterId}:{room.A.Nick}:{room.A.PassiveId}:{room.A.AbilityId}:{room.A.GadgetId}");
             _ = MatchTimerAsync(room);
         }
     }
