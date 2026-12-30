@@ -23,7 +23,7 @@ app.MapGet("/health", () => Results.Ok(new { ok = true, waiting = Lobby.WaitingC
 
 app.MapGet("/version", () => Results.Ok(new
 {
-    version = Environment.GetEnvironmentVariable("GAME_VERSION") ?? "0.0.3.1",
+    version = Environment.GetEnvironmentVariable("GAME_VERSION") ?? "0.0.3.2",
     tg = Environment.GetEnvironmentVariable("TG_URL") ?? "https://t.me/foplikfomk",
     itch = Environment.GetEnvironmentVariable("ITCH_URL") ?? "https://foplikfomk.itch.io/ballricoshet",
 }));
