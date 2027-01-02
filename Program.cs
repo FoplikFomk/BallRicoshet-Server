@@ -278,6 +278,8 @@ string gadget = SafeId(parts, 5, "gadget1");
             p.AbilityId = ability;
             p.GadgetId = gadget;
             p.MaxHp = maxHp;
+            p.BaseMaxHp = maxHp; p.IsDemon = false;
+            p.LastRevive = DateTime.MinValue;
             p.Hp = maxHp;
             p.Ready = true;
             if (room.A.Ready && room.B.Ready)
@@ -332,6 +334,7 @@ await room.B.SendAsync($"START:{room.A.FighterId}:{room.A.Nick}:{room.A.PassiveI
         if (dmg <= 0f) return;
 
         bool killed = false;
+        bool revive = false;
         lock (room.Gate)
         {
             if (!room.Started || room.Over || victim.Hp <= 0f) return;
@@ -342,10 +345,16 @@ await room.B.SendAsync($"START:{room.A.FighterId}:{room.A.Nick}:{room.A.PassiveI
             victim.DmgSum += dmg;
 
             victim.Hp = Math.Max(0f, victim.Hp - dmg);
-            if (victim.Hp <= 0f) { shooter.Kills++; killed = true; }
+       if (victim.Hp <= 0f)
+{
+    if (victim.FighterId == "belial" && !victim.IsDemon && (now - victim.LastRevive).TotalSeconds >= 140)
+    { revive = true; victim.LastRevive = now; }
+    else { shooter.Kills++; killed = true; }
+}
         }
 
         await SendHpAsync(room);
+        if (revive) _ = ReviveAsync(room, victim);
         if (killed)
         {
             await SendKillsAsync(room);
@@ -381,10 +390,23 @@ await room.B.SendAsync($"START:{room.A.FighterId}:{room.A.Nick}:{room.A.PassiveI
         lock (room.Gate)
         {
             if (room.Over) return;
+            victim.IsDemon = false;
             victim.Hp = victim.MaxHp;
+            victim.MaxHp = victim.BaseMaxHp;
         }
         await SendHpAsync(room);
     }
+    private static async Task ReviveAsync(Room room, Player p)
+{
+    await Task.Delay(TimeSpan.FromSeconds(3));
+    lock (room.Gate)
+    {
+        if (room.Over) return;
+        p.IsDemon = true;
+        p.MaxHp = p.Hp = 8000f;
+    }
+    await SendHpAsync(room);
+}
 
     private static async Task MatchTimerAsync(Room room)
     {
