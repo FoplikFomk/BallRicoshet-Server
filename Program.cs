@@ -61,6 +61,9 @@ sealed class Player
     public float DmgSum;
     public DateTime LastHeal = DateTime.UtcNow;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    public float BaseMaxHp = 8000f;
+    public bool IsDemon;
+    public DateTime LastRevive = DateTime.MinValue;
 
     public Player(WebSocket socket) => Socket = socket;
 
